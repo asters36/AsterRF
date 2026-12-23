@@ -31,6 +31,7 @@ using namespace portapack;
 
 #include <cmath>
 #include <array>
+#include <algorithm>
 
 namespace ui {
 namespace spectrum {
@@ -307,11 +308,66 @@ void WaterfallWidget::clear() {
         Color::black());
 }
 
+/* AsterRF: true RF spectrum preview, using the same bin order as Waterfall. */
+void RFScopeWidget::update(const ChannelSpectrum& spectrum) {
+    bins_ = spectrum.db;
+    valid_ = true;
+    pending_ = true;
+}
+
+void RFScopeWidget::present() {
+    // At most one redraw every four display frames; no additional FFT.
+    if (++frames_ < 4) return;
+    frames_ = 0;
+    if (pending_) {
+        pending_ = false;
+        set_dirty();
+    }
+}
+
+void RFScopeWidget::paint(Painter& painter) {
+    const auto r = screen_rect();
+    const int w = std::min<int>(r.width(), 256);
+    const int h = r.height();
+    if (w < 2 || h < 2) return;
+    painter.fill_rectangle(r, Color::RGB(0x101928));
+    if (!valid_) return;
+
+    // Relative raw spectrum levels. Do not label these as calibrated dBm.
+    auto sorted = bins_;
+    std::nth_element(sorted.begin(), sorted.begin() + 64, sorted.end());
+    const int floor = std::max<int>(0, int(sorted[64]) - 8);
+    const int ceiling = std::max<int>(floor + 32, int(*std::max_element(bins_.begin(), bins_.end())) + 4);
+    std::array<int, 256> top{};
+    const int half = w / 2;
+    for (int x = 0; x < w; ++x) {
+        const int bin = (256 + x - half) % 256;
+        const int v = std::max(0, std::min(ceiling - floor, int(bins_[bin]) - floor));
+        top[x] = h - 1 - v * (h - 1) / (ceiling - floor);
+    }
+    // One scanline buffer, no full framebuffer allocation.
+    std::vector<Color> row(w);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const bool grid = (y % 12 == 0) || (x % 30 == 0);
+            const int previous = top[x == 0 ? 0 : x - 1];
+            const bool trace = y >= std::min(top[x], previous) && y <= std::max(top[x], previous);
+            row[x] = trace ? Color::RGB(0x84dcff) :
+                x == half ? Color::RGB(0xf0b95c) :
+                y > top[x] ? Color::RGB(0x234d73) :
+                grid ? Color::RGB(0x2a394f) : Color::RGB(0x101928);
+        }
+        display.draw_pixels({{r.left(), r.top() + y}, {w, 1}}, row);
+    }
+}
+
 /* WaterfallView *******************************************************/
 
-WaterfallView::WaterfallView(const bool cursor) {
+WaterfallView::WaterfallView(const bool cursor, const bool rf_scope)
+    : rf_scope_enabled_{rf_scope} {
     add_children({&waterfall_widget,
                   &frequency_scale});
+    if (rf_scope_enabled_) add_child(&rf_scope_widget);
 
     frequency_scale.set_focusable(cursor);
 
@@ -379,27 +435,28 @@ void WaterfallView::show_audio_spectrum_view(const bool show) {
 }
 
 void WaterfallView::update_widgets_rect() {
-    if (audio_spectrum_view) {
-        frequency_scale.set_parent_rect({0, audio_spectrum_height, screen_rect().width(), scale_height});
-        waterfall_widget.set_parent_rect(waterfall_reduced_rect);
-    } else {
-        frequency_scale.set_parent_rect({0, 0, screen_rect().width(), scale_height});
-        waterfall_widget.set_parent_rect(waterfall_normal_rect);
+    const int audio_h = audio_spectrum_view ? audio_spectrum_height : 0;
+    const int rf_h = rf_scope_enabled_ ? rf_scope_height : 0;
+    if (rf_scope_enabled_) {
+        rf_scope_widget.set_parent_rect({0, audio_h, screen_rect().width(), rf_h});
     }
+    frequency_scale.set_parent_rect({0, audio_h + rf_h, screen_rect().width(), scale_height});
+    waterfall_widget.set_parent_rect(audio_spectrum_view ? waterfall_reduced_rect : waterfall_normal_rect);
     waterfall_widget.on_show();
 }
 
 void WaterfallView::set_parent_rect(const Rect new_parent_rect) {
     View::set_parent_rect(new_parent_rect);
-
-    waterfall_normal_rect = {0, scale_height, new_parent_rect.width(), new_parent_rect.height() - scale_height};
-    waterfall_reduced_rect = {0, audio_spectrum_height + scale_height, new_parent_rect.width(), new_parent_rect.height() - scale_height - audio_spectrum_height};
+    const int rf_h = rf_scope_enabled_ ? rf_scope_height : 0;
+    waterfall_normal_rect = {0, rf_h + scale_height, new_parent_rect.width(), new_parent_rect.height() - rf_h - scale_height};
+    waterfall_reduced_rect = {0, rf_h + audio_spectrum_height + scale_height, new_parent_rect.width(), new_parent_rect.height() - rf_h - scale_height - audio_spectrum_height};
 
     update_widgets_rect();
 }
 
 void WaterfallView::on_channel_spectrum(const ChannelSpectrum& spectrum) {
     waterfall_widget.on_channel_spectrum(spectrum);
+    if (rf_scope_enabled_) rf_scope_widget.update(spectrum);
     sampling_rate = spectrum.sampling_rate;
     frequency_scale.set_spectrum_sampling_rate(sampling_rate);
     frequency_scale.set_channel_filter(

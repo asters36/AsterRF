@@ -33,6 +33,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <array>
 
 namespace ui {
 namespace spectrum {
@@ -126,11 +127,25 @@ class WaterfallWidget : public Widget {
     void clear();
 };
 
+// AsterRF: RF spectrum preview, independent of the demodulated audio spectrum.
+class RFScopeWidget : public Widget {
+   public:
+    void update(const ChannelSpectrum& spectrum);
+    void present();
+    void paint(Painter& painter) override;
+
+   private:
+    std::array<uint8_t, 256> bins_{};
+    bool pending_{false};
+    bool valid_{false};
+    uint8_t frames_{0};
+};
+
 class WaterfallView : public View {
    public:
     std::function<void(int32_t offset)> on_select{};
 
-    WaterfallView(const bool cursor = false);
+    WaterfallView(const bool cursor = false, const bool rf_scope = false);
 
     WaterfallView(const WaterfallView&) = delete;
     WaterfallView(WaterfallView&&) = delete;
@@ -155,6 +170,9 @@ class WaterfallView : public View {
     static constexpr Dim audio_spectrum_height = 16 * 2 + 20;
     static constexpr Dim scale_height = 20;
 
+    static constexpr Dim rf_scope_height = 48;
+    bool rf_scope_enabled_{false};
+    RFScopeWidget rf_scope_widget{};
     WaterfallWidget waterfall_widget{};
     FrequencyScale frequency_scale{};
     bool running_{false};
@@ -192,6 +210,7 @@ class WaterfallView : public View {
                     this->on_channel_spectrum(channel_spectrum);
                 }
             }
+            if (this->rf_scope_enabled_) this->rf_scope_widget.present();
             if (this->audio_spectrum_update) {
                 this->audio_spectrum_update = false;
                 this->on_audio_spectrum();

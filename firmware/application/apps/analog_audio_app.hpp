@@ -336,7 +336,7 @@ class AnalogAudioView : public View {
         4096,
         4};
 
-    spectrum::WaterfallView waterfall{true};
+    spectrum::WaterfallView waterfall{true, true};
 
     void on_baseband_bandwidth_changed(uint32_t bandwidth_hz);
     void on_modulation_changed(ReceiverModel::Mode modulation);

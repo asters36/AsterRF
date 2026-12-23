@@ -1,0 +1,45 @@
+name: AsterRF H4M experimental build
+
+on:
+  push:
+    branches:
+      - 'asterrf/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  h4m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Prepare official Mayhem toolchain
+        run: docker build -t portapack-dev -f dockerfile-nogit .
+      - name: Build HackRF One firmware
+        run: |
+          mkdir -p build
+          docker run --rm -e VERSION_STRING=v2.4.0-asterrf01 -i -v "${GITHUB_WORKSPACE}:/havoc" portapack-dev
+          test -s build/firmware/portapack-mayhem-firmware.bin
+      - name: Prepare matching SD card and firmware
+        run: |
+          mkdir -p out sdcard/APPS sdcard/FIRMWARE
+          cp build/firmware/portapack-mayhem-firmware.bin out/AsterRF_H4M_experimental.bin
+          cp build/firmware/portapack-mayhem-firmware.bin sdcard/FIRMWARE/AsterRF_H4M_experimental.bin
+          cp build/firmware/application/*.ppma sdcard/APPS
+          cp build/firmware/standalone/*/*.ppmp sdcard/APPS
+          cp build/firmware/portapack-mayhem_OCI.ppfw.tar sdcard/FIRMWARE/
+          ( cd sdcard && zip -qr ../out/COPY_TO_SDCARD-no-world-map.zip . )
+          cp ASTERRF.md out/README.md
+          ( cd out && sha256sum *.bin *.zip > SHA256SUMS.txt )
+      - name: Upload experimental artifacts (not hardware validated)
+        uses: actions/upload-artifact@v4
+        with:
+          name: AsterRF-H4M-experimental
+          path: out/
+          if-no-files-found: error
